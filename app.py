@@ -294,6 +294,7 @@ class GranolaWindow(Adw.ApplicationWindow):
         self.set_default_size(1100, 700)
 
         self._transcript_parts: list[str] = []
+        self._last_speaker: str | None = None  # source of the last appended line
         self._recording = False
         self._transcriber_ready = False
         self._session_start: datetime.datetime | None = None
@@ -642,6 +643,7 @@ class GranolaWindow(Adw.ApplicationWindow):
         self._title_found = False
         self._summary_header_buf = []
         self._transcript_parts = []
+        self._last_speaker = None
         self._transcript_buf.set_text("")
         self._summary_buf.set_text("")
         self._session_start = None
@@ -695,20 +697,26 @@ class GranolaWindow(Adw.ApplicationWindow):
     def _on_transcriber_error(self, msg: str):
         GLib.idle_add(self._ui_show_error, "Transcription error", msg)
 
-    def _on_audio_chunk(self, audio):
-        self._transcriber.push(audio)
+    def _on_audio_chunk(self, audio, source: str = "mic"):
+        self._transcriber.push(audio, source)
 
-    def _on_segment(self, text: str):
-        GLib.idle_add(self._ui_append_transcript, text)
+    def _on_segment(self, text: str, source: str = "mic"):
+        GLib.idle_add(self._ui_append_transcript, text, source)
 
-    def _ui_append_transcript(self, text: str):
+    def _ui_append_transcript(self, text: str, source: str = "mic"):
         self._transcript_parts.append(text)
+        label = (config.SPEAKER_LABEL_MIC if source == "mic"
+                 else config.SPEAKER_LABEL_SYSTEM)
         buf = self._transcript_buf
         end_iter = buf.get_end_iter()
-        if buf.get_char_count() > 0:
-            buf.insert(end_iter, " ")
-            end_iter = buf.get_end_iter()
-        buf.insert(end_iter, text)
+        if source == self._last_speaker and buf.get_char_count() > 0:
+            # Same speaker continuing — append to the current line.
+            buf.insert(end_iter, " " + text)
+        else:
+            # New speaker — start a fresh labeled line.
+            prefix = "" if buf.get_char_count() == 0 else "\n"
+            buf.insert(end_iter, f"{prefix}{label}: {text}")
+            self._last_speaker = source
         end_mark = buf.get_insert()
         self._transcript_view.scroll_mark_onscreen(end_mark)
         self._summarize_btn.set_sensitive(True)

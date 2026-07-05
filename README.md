@@ -1,12 +1,15 @@
 # eatmo
 
-A local, privacy-first meeting transcription and notes app for Fedora Linux.
+A local, privacy-first meeting transcription and notes app for Linux
+(Fedora, Debian, and Ubuntu).
 Works like [Granola](https://granola.ai/) — no meeting bots, no cloud uploads for audio.
 
 ## Features
 
 - Captures **microphone** + **system audio output** simultaneously (via PipeWire monitor)
 - Transcribes in real-time using **Whisper** (runs locally, no data leaves your machine)
+- **Speaker labels** each line by source — **Me** (your mic) vs **Them** (remote
+  participants on system audio) — and carries those labels into the notes
 - Generates structured **meeting notes** via your choice of AI provider
 - **Chat** with your meeting notes or across all past meetings
 - Native **GTK4 / libadwaita** UI that fits right in on GNOME/Fedora
@@ -15,8 +18,10 @@ Works like [Granola](https://granola.ai/) — no meeting bots, no cloud uploads 
 
 ## Requirements
 
-- Fedora 38+ (uses PipeWire as audio server)
-- Python 3.11+
+- **Fedora 38+**, **Debian 12+**, or **Ubuntu 22.04+**
+- PipeWire (default on the above) or PulseAudio — system-audio capture uses
+  `pactl`, which is provided by both
+- Python 3.10+
 - One of the following for summarization:
   - [Anthropic API key](https://console.anthropic.com/) (default)
   - [OpenAI API key](https://platform.openai.com/)
@@ -28,7 +33,12 @@ Works like [Granola](https://granola.ai/) — no meeting bots, no cloud uploads 
 ./install.sh
 ```
 
-This installs system packages via `dnf`, Python dependencies into a virtualenv, and registers the app icon and desktop launcher so eatmo appears in your application grid.
+The installer auto-detects your package manager — `dnf` on Fedora/RHEL,
+`apt` on Debian/Ubuntu — installs the required system packages (GTK4,
+libadwaita, PyGObject, PortAudio, PipeWire/PulseAudio utils), sets up a
+Python virtualenv, and registers the app icon and desktop launcher so eatmo
+appears in your application grid. The launcher's path is resolved from wherever
+you cloned the repo, so it works from any directory.
 
 ## Configuration
 
@@ -101,9 +111,14 @@ GRANOLA_MODEL=small ./launch.sh
 Fedora uses PipeWire as its audio server. PipeWire exposes a **monitor source** for each
 output sink — a loopback of everything played through your speakers/headphones. The app
 detects this monitor automatically via `pactl get-default-sink` and opens it as a second
-input stream, mixing it with the mic before feeding to Whisper.
+input stream. Each stream is transcribed **separately** so speech can be attributed to
+its source: the mic becomes **Me**, the monitor becomes **Them**. Near-silent chunks are
+skipped so the idle channel doesn't waste CPU.
 
-If the monitor isn't found, the app falls back to mic-only capture.
+If the monitor isn't found, the app falls back to mic-only capture (everything is
+labeled **Me**). Because attribution is by audio source, remote participants are grouped
+together as **Them** and in-person meetings on a single mic are all **Me** — for
+per-voice speaker separation, see the experimental `feature/diarization` branch.
 
 ## Saved Files
 

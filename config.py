@@ -5,8 +5,18 @@ from pathlib import Path
 SAMPLE_RATE = 16000        # Hz — Whisper expects 16kHz
 CHANNELS = 1
 CHUNK_SECONDS = 10         # seconds of audio per transcription chunk
-MIC_GAIN = 0.7             # mic mix weight
-MONITOR_GAIN = 0.7         # system audio mix weight
+MIC_GAIN = 0.7             # mic mix weight (legacy mixed mode)
+MONITOR_GAIN = 0.7         # system audio mix weight (legacy mixed mode)
+
+# Below this RMS a chunk is treated as silence and skipped (avoids
+# transcribing dead air and wasting CPU on the idle channel).
+SILENCE_RMS_THRESHOLD = 0.004
+
+# --- Speaker tracking (channel-based) ---
+# The mic channel is attributed to the user; the system-audio monitor
+# channel is attributed to remote participants.
+SPEAKER_LABEL_MIC = "Me"
+SPEAKER_LABEL_SYSTEM = "Them"
 
 # --- Whisper ---
 # Models: tiny, base, small, medium, large-v3
@@ -41,6 +51,12 @@ Then a blank line, then clean structured meeting notes in Markdown with these se
 - **Key Points** (bullet list)
 - **Action Items** (bullet list with owner if mentioned, else "?")
 - **Decisions Made** (bullet list, or "None" if absent)
+
+The transcript may be speaker-labeled at the start of each line. "Me:" marks \
+the user recording the meeting; "Them:" marks the other participant(s). Use \
+these labels to attribute key points, action items, and decisions to the \
+correct side (e.g. distinguish commitments the user made from ones asked of \
+them). Do not include the raw "Me:"/"Them:" prefixes verbatim in the notes.
 
 Be concise. Do not pad or repeat. If the transcript is short or unclear, \
 do your best with what's there.\

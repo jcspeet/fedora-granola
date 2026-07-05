@@ -1,8 +1,11 @@
 """
 Audio capture: mic input + system audio output (via PipeWire/PulseAudio monitor).
 
-Both streams are captured at 16kHz mono, mixed together, and delivered in
-CHUNK_SECONDS-sized numpy arrays via the on_chunk callback.
+Both streams are captured at 16kHz mono and delivered separately, in
+CHUNK_SECONDS-sized numpy arrays, via the on_chunk callback. Each chunk is
+tagged with its source ("mic" or "monitor") so downstream code can attribute
+transcribed speech to the user ("Me") vs. remote participants ("Them").
+Near-silent chunks are dropped to avoid wasting transcription CPU.
 """
 
 import subprocess
@@ -15,7 +18,7 @@ import sounddevice as sd
 from scipy.signal import resample_poly
 from math import gcd
 
-from config import SAMPLE_RATE, CHANNELS, CHUNK_SECONDS, MIC_GAIN, MONITOR_GAIN
+from config import SAMPLE_RATE, CHANNELS, CHUNK_SECONDS, SILENCE_RMS_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
@@ -91,13 +94,15 @@ def find_monitor_source() -> str | int | None:
 
 class AudioCapture:
     """
-    Captures microphone and system audio simultaneously, mixes them, and
-    delivers CHUNK_SECONDS-long numpy float32 arrays to on_chunk().
+    Captures microphone and system audio simultaneously and delivers
+    CHUNK_SECONDS-long numpy float32 arrays to on_chunk(), one per source
+    channel, so each can be transcribed and attributed independently.
     """
 
     def __init__(self, on_chunk, on_level=None):
         """
-        on_chunk: callable(np.ndarray) — receives mixed audio chunks at 16kHz mono.
+        on_chunk: callable(np.ndarray, str) — receives an audio chunk at 16kHz
+                  mono together with its source: "mic" or "monitor".
         on_level: callable(float, float) — called with (mic_rms, monitor_rms) on each
                   audio callback, suitable for driving a level meter / waveform display.
         """
@@ -145,6 +150,18 @@ class AudioCapture:
     # Chunk delivery thread
     # ------------------------------------------------------------------
 
+    def _emit(self, chunk: np.ndarray, source: str):
+        """Deliver a single-channel chunk, skipping near-silent audio."""
+        if chunk.size == 0:
+            return
+        rms = float(np.sqrt(np.mean(chunk ** 2)))
+        if rms < SILENCE_RMS_THRESHOLD:
+            return  # dead air — don't waste a Whisper pass on it
+        try:
+            self.on_chunk(np.clip(chunk, -1.0, 1.0), source)
+        except Exception as e:
+            logger.error("on_chunk error (%s): %s", source, e)
+
     def _chunk_loop(self):
         chunk_samples = int(SAMPLE_RATE * CHUNK_SECONDS)
         mic_acc = np.array([], dtype=np.float32)
@@ -161,41 +178,22 @@ class AudioCapture:
                     mon_acc = np.concatenate([mon_acc] + self._mon_buf)
                     self._mon_buf.clear()
 
+            # Deliver each channel independently so speech can be attributed
+            # to the correct speaker. A silent channel simply produces no
+            # chunks (it never crosses the RMS gate in _emit).
             while len(mic_acc) >= chunk_samples:
-                mic_chunk = mic_acc[:chunk_samples]
+                self._emit(mic_acc[:chunk_samples], "mic")
                 mic_acc = mic_acc[chunk_samples:]
 
-                if len(mon_acc) >= chunk_samples:
-                    mon_chunk = mon_acc[:chunk_samples]
-                    mon_acc = mon_acc[chunk_samples:]
-                else:
-                    # Pad monitor with zeros if behind
-                    mon_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                    if len(mon_acc) > 0:
-                        mon_chunk[:len(mon_acc)] = mon_acc
-                        mon_acc = np.array([], dtype=np.float32)
-
-                mixed = mic_chunk * MIC_GAIN + mon_chunk * MONITOR_GAIN
-                mixed = np.clip(mixed, -1.0, 1.0)
-                try:
-                    self.on_chunk(mixed)
-                except Exception as e:
-                    logger.error("on_chunk error: %s", e)
+            while len(mon_acc) >= chunk_samples:
+                self._emit(mon_acc[:chunk_samples], "monitor")
+                mon_acc = mon_acc[chunk_samples:]
 
         # Flush remaining audio (may be less than a full chunk)
-        if len(mic_acc) > 512:  # skip tiny leftover
-            if len(mon_acc) > 0:
-                n = max(len(mic_acc), len(mon_acc))
-                m = np.zeros(n, dtype=np.float32)
-                m[:len(mic_acc)] += mic_acc * MIC_GAIN
-                m[:len(mon_acc)] += mon_acc * MONITOR_GAIN
-                mixed = np.clip(m, -1.0, 1.0)
-            else:
-                mixed = np.clip(mic_acc * MIC_GAIN, -1.0, 1.0)
-            try:
-                self.on_chunk(mixed)
-            except Exception as e:
-                logger.error("Flush on_chunk error: %s", e)
+        if len(mic_acc) > 512:
+            self._emit(mic_acc, "mic")
+        if len(mon_acc) > 512:
+            self._emit(mon_acc, "monitor")
 
     # ------------------------------------------------------------------
     # Public API

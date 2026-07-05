@@ -20,7 +20,8 @@ class Transcriber:
     Receives audio chunks via queue, transcribes with faster-whisper,
     and delivers segments via on_segment callback.
 
-    on_segment: callable(str) — receives transcribed text segments.
+    on_segment: callable(str, str) — receives (transcribed text, source) where
+                source is the audio channel ("mic" or "monitor").
     on_ready:   callable()    — called when the model is loaded and ready.
     on_error:   callable(str) — called on fatal errors.
     """
@@ -30,7 +31,7 @@ class Transcriber:
         self.on_ready = on_ready
         self.on_error = on_error
 
-        self._queue: queue.Queue[np.ndarray | None] = queue.Queue()
+        self._queue: queue.Queue[tuple[np.ndarray, str] | None] = queue.Queue()
         self._model = None
         self._thread: threading.Thread | None = None
         self._running = False
@@ -94,17 +95,18 @@ class Transcriber:
 
         while self._running:
             try:
-                chunk = self._queue.get(timeout=1.0)
+                item = self._queue.get(timeout=1.0)
             except queue.Empty:
                 continue
 
-            if chunk is None:  # stop sentinel
+            if item is None:  # stop sentinel
                 break
 
+            chunk, source = item
             try:
                 text = self._transcribe_chunk(chunk)
                 if text:
-                    self.on_segment(text)
+                    self.on_segment(text, source)
             except Exception as e:
                 logger.error("Transcription error: %s", e)
 
@@ -118,9 +120,9 @@ class Transcriber:
         self._thread = threading.Thread(target=self._worker, daemon=True)
         self._thread.start()
 
-    def push(self, audio: np.ndarray):
-        """Enqueue an audio chunk for transcription."""
-        self._queue.put(audio)
+    def push(self, audio: np.ndarray, source: str = "mic"):
+        """Enqueue an audio chunk (with its source channel) for transcription."""
+        self._queue.put((audio, source))
 
     def stop(self):
         """Stop transcription. Blocks until the thread exits."""

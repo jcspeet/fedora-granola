@@ -99,12 +99,14 @@ class AudioCapture:
     channel, so each can be transcribed and attributed independently.
     """
 
-    def __init__(self, on_chunk, on_level=None):
+    def __init__(self, on_chunk, on_level=None, record_dir=None):
         """
         on_chunk: callable(np.ndarray, str) — receives an audio chunk at 16kHz
                   mono together with its source: "mic" or "monitor".
         on_level: callable(float, float) — called with (mic_rms, monitor_rms) on each
                   audio callback, suitable for driving a level meter / waveform display.
+        record_dir: optional path. When set, the full mic and monitor streams are
+                  written to WAV files here (for post-hoc diarization). See diarizer.py.
         """
         self.on_chunk = on_chunk
         self.on_level = on_level
@@ -118,6 +120,11 @@ class AudioCapture:
         self._monitor_native_rate: int = SAMPLE_RATE
         self._last_mic_rms: float = 0.0
         self._last_mon_rms: float = 0.0
+        # Optional full-session recording (for post-hoc diarization)
+        self._record_dir = record_dir
+        self._mic_writer = None
+        self._mon_writer = None
+        self.recording_paths: tuple | None = None
 
     # ------------------------------------------------------------------
     # Callbacks (called from sounddevice's internal thread)
@@ -132,6 +139,11 @@ class AudioCapture:
             self.on_level(self._last_mic_rms, self._last_mon_rms)
         with self._lock:
             self._mic_buf.append(audio)
+        if self._mic_writer is not None:
+            try:
+                self._mic_writer.write(audio)
+            except Exception:
+                pass
 
     def _monitor_callback(self, indata, frames, time_info, status):
         if status:
@@ -145,6 +157,11 @@ class AudioCapture:
             audio = resample_poly(audio, SAMPLE_RATE // g, self._monitor_native_rate // g).astype(np.float32)
         with self._lock:
             self._mon_buf.append(audio)
+        if self._mon_writer is not None:
+            try:
+                self._mon_writer.write(audio)
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Chunk delivery thread
@@ -206,6 +223,9 @@ class AudioCapture:
         self._mic_buf.clear()
         self._mon_buf.clear()
 
+        if self._record_dir is not None:
+            self._open_writers()
+
         # Microphone stream
         try:
             mic_stream = sd.InputStream(
@@ -263,6 +283,44 @@ class AudioCapture:
         if self._chunk_thread:
             self._chunk_thread.join(timeout=5)
             self._chunk_thread = None
+        self._close_writers()
+
+    # ------------------------------------------------------------------
+    # Session recording (for diarization)
+    # ------------------------------------------------------------------
+
+    def _open_writers(self):
+        try:
+            import os
+            import datetime
+            import soundfile as sf
+            ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            base = os.path.join(str(self._record_dir), f"meeting_{ts}")
+            mic_path = base + "_mic.wav"
+            mon_path = base + "_monitor.wav"
+            self._mic_writer = sf.SoundFile(
+                mic_path, mode="w", samplerate=SAMPLE_RATE, channels=1, subtype="FLOAT"
+            )
+            self._mon_writer = sf.SoundFile(
+                mon_path, mode="w", samplerate=SAMPLE_RATE, channels=1, subtype="FLOAT"
+            )
+            self.recording_paths = (mic_path, mon_path)
+            logger.info("Recording session audio to %s (+ monitor)", mic_path)
+        except Exception as e:
+            logger.warning("Could not start session recording: %s", e)
+            self._mic_writer = None
+            self._mon_writer = None
+            self.recording_paths = None
+
+    def _close_writers(self):
+        for w in (self._mic_writer, self._mon_writer):
+            if w is not None:
+                try:
+                    w.close()
+                except Exception:
+                    pass
+        self._mic_writer = None
+        self._mon_writer = None
 
     def list_devices(self) -> str:
         """Return a human-readable list of audio devices for debugging."""

@@ -1,0 +1,12 @@
+# Experimental diarization extras (feature/diarization branch).
+# Install on top of requirements.txt:
+#   venv/bin/pip install -r requirements-diarization.txt
+#
+# NOTE: pyannote.audio pulls in PyTorch (torch + torchaudio), which is large
+# (hundreds of MB). Diarization runs after recording stops and is CPU-heavy;
+# a GPU is used automatically if available.
+
+pyannote.audio>=3.1
+torch>=2.0
+torchaudio>=2.0
+soundfile>=0.12

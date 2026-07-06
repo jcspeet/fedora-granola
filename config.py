@@ -41,6 +41,14 @@ OPENAI_MODEL = os.environ.get("EATMO_OPENAI_MODEL", "gpt-4o")
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 OLLAMA_MODEL = os.environ.get("EATMO_OLLAMA_MODEL", "llama3.1")
 
+# --- Diarization (experimental — feature/diarization branch) ---
+# When enabled, the full session audio is recorded and, after you stop,
+# pyannote.audio relabels the transcript by individual speaker.
+ENABLE_DIARIZATION = os.environ.get("EATMO_DIARIZATION", "0").lower() in ("1", "true", "yes")
+DIARIZATION_MODEL = os.environ.get("EATMO_DIARIZATION_MODEL", "pyannote/speaker-diarization-3.1")
+# Free Hugging Face token with access to the gated pyannote models.
+HF_TOKEN = os.environ.get("HF_TOKEN", "") or os.environ.get("HUGGINGFACE_TOKEN", "")
+
 SUMMARY_SYSTEM_PROMPT = """\
 You are an expert meeting note-taker. Given a raw transcript, your response \
 MUST begin with exactly this line (replace the angle-bracket placeholder):
@@ -72,6 +80,10 @@ If the answer isn't in the context, say so clearly.\
 DATA_DIR = Path.home() / ".local" / "share" / "eatmo"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+# Recorded session audio for diarization (experimental)
+AUDIO_DIR = DATA_DIR / "audio"
+AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+
 CONFIG_DIR = Path.home() / ".config" / "eatmo"
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -84,6 +96,8 @@ if _config_env.exists():
             ANTHROPIC_API_KEY = line.split("=", 1)[1].strip().strip('"').strip("'")
         elif not OPENAI_API_KEY and line.startswith("OPENAI_API_KEY="):
             OPENAI_API_KEY = line.split("=", 1)[1].strip().strip('"').strip("'")
+        elif not HF_TOKEN and line.startswith("HF_TOKEN="):
+            HF_TOKEN = line.split("=", 1)[1].strip().strip('"').strip("'")
         elif line.startswith("GRANOLA_PROVIDER="):
             LLM_PROVIDER = line.split("=", 1)[1].strip().strip('"').strip("'").lower()
         elif line.startswith("EATMO_ANTHROPIC_MODEL="):

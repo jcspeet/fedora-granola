@@ -573,6 +573,7 @@ class GranolaWindow(Adw.ApplicationWindow):
         self._capture = AudioCapture(
             on_chunk=self._on_audio_chunk,
             on_level=self._on_audio_level,
+            record_dir=(config.AUDIO_DIR if config.ENABLE_DIARIZATION else None),
         )
 
     # ------------------------------------------------------------------
@@ -763,6 +764,50 @@ class GranolaWindow(Adw.ApplicationWindow):
         self._set_status(
             f"Recording stopped. {len(self._transcript_parts)} segments transcribed."
         )
+        self._maybe_diarize()
+
+    # ------------------------------------------------------------------
+    # Diarization (experimental — runs after recording stops)
+    # ------------------------------------------------------------------
+
+    def _maybe_diarize(self):
+        if not config.ENABLE_DIARIZATION:
+            return
+        paths = getattr(self._capture, "recording_paths", None)
+        if not paths:
+            return
+        if not config.HF_TOKEN:
+            self._set_status(
+                "Diarization enabled but no Hugging Face token set — see DIARIZATION.md"
+            )
+            return
+        try:
+            from diarizer import Diarizer
+        except Exception as e:
+            self._ui_show_error("Diarization unavailable", str(e))
+            return
+        self._summarize_btn.set_sensitive(False)
+        self._set_status("Diarizing speakers… (runs after recording, may take a while)")
+        d = Diarizer(
+            on_complete=lambda t: GLib.idle_add(self._ui_diarization_done, t),
+            on_error=lambda e: GLib.idle_add(self._ui_diarization_error, e),
+            on_status=lambda s: GLib.idle_add(self._set_status, s),
+        )
+        d.run(list(paths))
+
+    def _ui_diarization_done(self, text: str):
+        if text.strip():
+            self._transcript_buf.set_text(text)
+            self._last_speaker = None
+        self._summarize_btn.set_sensitive(True)
+        self._save_btn.set_sensitive(True)
+        self._set_status("Diarization complete — transcript relabeled by speaker")
+        return False
+
+    def _ui_diarization_error(self, msg: str):
+        self._summarize_btn.set_sensitive(True)
+        self._ui_show_error("Diarization error", msg)
+        return False
 
     def _on_summarize_clicked(self, btn):
         transcript = self._get_full_transcript()

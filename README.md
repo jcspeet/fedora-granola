@@ -18,7 +18,10 @@ Works like [Granola](https://granola.ai/) — no meeting bots, no cloud uploads 
 
 ## Requirements
 
-- **Fedora 38+**, **Debian 12+**, or **Ubuntu 22.04+**
+- **Fedora 40+**, **Debian 13 (trixie)+**, or **Ubuntu 24.04+**
+  - The UI requires **libadwaita ≥ 1.5** and **GTK ≥ 4.14**. Older releases
+    (Debian 12 / bookworm, Ubuntu 22.04) ship libadwaita 1.1–1.2 and are **not
+    supported** — the app will fail to start on them.
 - PipeWire (default on the above) or PulseAudio — system-audio capture uses
   `pactl`, which is provided by both
 - Python 3.10+

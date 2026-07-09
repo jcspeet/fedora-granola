@@ -27,7 +27,9 @@ if command -v dnf >/dev/null 2>&1; then
         pkg-config
 elif command -v apt-get >/dev/null 2>&1; then
     echo "Detected apt (Debian / Ubuntu)."
-    sudo apt-get update
+    # A broken/unsigned third-party repo shouldn't abort the whole install;
+    # the eatmo packages come from the official Debian/Ubuntu repos.
+    sudo apt-get update || echo "warning: apt-get update reported errors (continuing)"
     sudo apt-get install -y \
         python3-pip \
         python3-venv \
